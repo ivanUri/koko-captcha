@@ -130,7 +130,7 @@ def default_model_path() -> Path:
 
 
 class ModelSuite:
-    """Load every bundled model and run every direct image model in the lab."""
+    """Load every bundled model and run the bundled inference pipelines."""
 
     def __init__(self, model_root: Path):
         try:
@@ -209,6 +209,27 @@ class ModelSuite:
         array = array[None, :, :] if channels == 1 else self._np.transpose(array, (2, 0, 1))
         return array[None, :, :, :].astype(self._np.float32, copy=False)
 
+    def _yolo_tensor(self, image_bytes: bytes, input_value):
+        """Create the square, top-left letterbox used by the YOLO export."""
+        shape = input_value.shape
+        if len(shape) != 4 or not all(isinstance(value, int) for value in shape[1:]):
+            raise ModelError(f"unsupported YOLO input shape: {shape}")
+        _, channels, height, width = shape
+        if channels != 3 or width != height:
+            raise ModelError(f"unsupported YOLO input shape: {shape}")
+        try:
+            image = self._image.open(io.BytesIO(image_bytes)).convert("RGB")
+        except Exception as exc:
+            raise ModelError(f"invalid challenge image: {exc}") from exc
+        original_size = image.size
+        side = max(original_size)
+        padded = self._image.new("RGB", (side, side), (0, 0, 0))
+        padded.paste(image, (0, 0))
+        padded = padded.resize((width, height), self._image.Resampling.BILINEAR)
+        array = self._np.asarray(padded, dtype=self._np.float32) / 255.0
+        tensor = self._np.transpose(array, (2, 0, 1))[None]
+        return tensor.astype(self._np.float32, copy=False), original_size, side, width
+
     @staticmethod
     def _kind(name: str, session) -> str:
         inputs = session.get_inputs()
@@ -223,9 +244,132 @@ class ModelSuite:
             return "classifier"
         return "detector"
 
+    def _segmentation_pipeline(self, image_bytes: bytes) -> dict:
+        names = {
+            "detector": "decrypted_models/yolov5-seg.onnx",
+            "nms": "decrypted_models/nms-yolov5-det.onnx",
+            "mask": "decrypted_models/mask-yolov5-seg.onnx",
+        }
+        if any(name not in self.sessions for name in names.values()):
+            return {}
+
+        detector = self.sessions[names["detector"]]["session"]
+        nms = self.sessions[names["nms"]]["session"]
+        mask = self.sessions[names["mask"]]["session"]
+        tensor, original_size, padded_side, model_size = self._yolo_tensor(
+            image_bytes, detector.get_inputs()[0]
+        )
+        detector_outputs = detector.run(None, {detector.get_inputs()[0].name: tensor})
+        detection, prototype = detector_outputs
+
+        topk = int(os.environ.get("KOKO_YOLO_TOPK", "100"))
+        iou_threshold = float(os.environ.get("KOKO_YOLO_IOU", "0.4"))
+        confidence_threshold = float(os.environ.get("KOKO_YOLO_CONFIDENCE", "0.2"))
+        config = self._np.array(
+            [topk, iou_threshold, confidence_threshold], dtype=self._np.float32
+        )
+        selected = nms.run(
+            None,
+            {nms.get_inputs()[0].name: detection, nms.get_inputs()[1].name: config},
+        )[0]
+        selected_indices = [int(value) for value in selected.reshape(-1).tolist()]
+        class_count = int(detection.shape[2] - 5 - prototype.shape[1])
+        original_width, original_height = original_size
+        scale = model_size / padded_side
+        detections = []
+        for selected_index in selected_indices:
+            if not 0 <= selected_index < detection.shape[1]:
+                continue
+            row = detection[0, selected_index]
+            scores = row[5:5 + class_count]
+            class_id = int(self._np.argmax(scores))
+            confidence = float(row[4] * scores[class_id])
+            box = [
+                float(row[0] - row[2] / 2),
+                float(row[1] - row[3] / 2),
+                float(row[2]),
+                float(row[3]),
+            ]
+            box[0] = max(0.0, min(box[0], model_size))
+            box[1] = max(0.0, min(box[1], model_size))
+            box[2] = max(0.0, min(box[2], model_size - box[0]))
+            box[3] = max(0.0, min(box[3], model_size - box[1]))
+
+            mask_detection = self._np.concatenate(
+                [self._np.asarray(box, dtype=self._np.float32), row[5 + class_count:]]
+            )
+            mask_config = self._np.asarray(
+                [model_size, *box, 255.0, 255.0, 255.0, 120.0],
+                dtype=self._np.float32,
+            )
+            mask_output = mask.run(
+                None,
+                {
+                    mask.get_inputs()[0].name: mask_detection,
+                    mask.get_inputs()[1].name: prototype,
+                    mask.get_inputs()[2].name: mask_config,
+                },
+            )[0]
+            x, y, width, height = [value / scale for value in box]
+            x = max(0.0, min(x, original_width))
+            y = max(0.0, min(y, original_height))
+            width = max(0.0, min(width, original_width - x))
+            height = max(0.0, min(height, original_height - y))
+            detections.append({
+                "class": class_id,
+                "confidence": round(confidence, 6),
+                "box": [round(value, 2) for value in (x, y, width, height)],
+                "mask_shape": list(mask_output.shape),
+                "mask_pixels": int(self._np.count_nonzero(mask_output[:, :, 3])),
+            })
+
+        detector_result = {
+            "status": "inferred",
+            "kind": "detector-segmentation",
+            "outputs": [list(value.shape) for value in detector_outputs],
+            "nms": {
+                "status": "inferred",
+                "selected": len(selected_indices),
+                "topk": topk,
+                "iou_threshold": iou_threshold,
+                "confidence_threshold": confidence_threshold,
+            },
+            "detections": detections,
+        }
+        nms_result = {
+            "status": "inferred",
+            "kind": "postprocess",
+            "selected": len(selected_indices),
+            "outputs": [list(selected.shape)],
+        }
+        mask_result = {
+            "status": "inferred" if detections else "not_run",
+            "kind": "postprocess",
+            "detections": len(detections),
+            "inference": "no_detections" if not detections else "inferred",
+        }
+        return {
+            names["detector"]: detector_result,
+            names["nms"]: nms_result,
+            names["mask"]: mask_result,
+        }
+
     def predict_all(self, image_bytes: bytes) -> dict:
         results = {}
+        try:
+            results.update(self._segmentation_pipeline(image_bytes))
+        except Exception as exc:
+            results.update({
+                name: {"status": "error", "kind": "pipeline", "error": str(exc)}
+                for name in (
+                    "decrypted_models/yolov5-seg.onnx",
+                    "decrypted_models/nms-yolov5-det.onnx",
+                    "decrypted_models/mask-yolov5-seg.onnx",
+                ) if name in self.sessions
+            })
         for name, entry in self.sessions.items():
+            if name in results:
+                continue
             session = entry["session"]
             inputs = session.get_inputs()
             kind = self._kind(name, session)

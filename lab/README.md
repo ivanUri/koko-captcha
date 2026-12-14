@@ -21,9 +21,11 @@ detector/classifier models under `decrypted_models/`. `/models` reports every
 loaded model and its tensor signature, `/challenge` returns a rendered PNG
 without exposing the answer, `/predict` runs the primary OCR model, and
 `/verify` also runs every direct image model while keeping the hidden fixture
-answer as a deterministic oracle for measuring predictions. Post-processing
-graphs that require upstream detection tensors are loaded and reported as
-pipeline inputs rather than being called with invalid fake tensors.
+answer as a deterministic oracle for measuring predictions. The bundled
+YOLOv5 segmentation, NMS and mask graphs are wired as one letterbox → detect →
+NMS → mask pipeline; the response returns boxes and mask statistics rather than
+the raw mask tensor. Pipeline thresholds can be changed with
+`KOKO_YOLO_TOPK`, `KOKO_YOLO_IOU` and `KOKO_YOLO_CONFIDENCE`.
 
 ```powershell
 $env:KOKO_MODEL_PATH = "$PWD/models/text_model2.onnx"
