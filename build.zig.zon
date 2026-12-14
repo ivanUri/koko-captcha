@@ -1,0 +1,8 @@
+.{
+    .name = .koko_captcha,
+    .version = "0.1.0-dev",
+    .fingerprint = 0x7d3b2a41c5e690f8,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{ "build.zig", "build.zig.zon", "src", "README.md", "LICENSE", ".github" },
+}
