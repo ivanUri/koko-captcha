@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Koko synthetic challenge lab</title>
+<style>
+body{font:16px system-ui;background:#eef2f6;color:#172033;margin:0}main{max-width:560px;margin:8vh auto;padding:28px;background:white;border-radius:16px}canvas{width:100%;background:#e6eaf0;border-radius:8px}input,button{font:inherit;padding:12px;margin:8px 0;box-sizing:border-box}input{width:100%}button{cursor:pointer}#status{min-height:2em}
+</style>
+<main><h1>Koko challenge lab</h1><p>Local synthetic fixture. Not a production security control.</p>
+<canvas id="image" width="480" height="140" aria-label="Synthetic text fixture"></canvas>
+<form id="form"><label for="answer">Fixture answer</label><input id="answer" required maxlength="5" autocomplete="off"><button>Verify</button> <button type="button" id="refresh">New fixture</button></form>
+<p id="status" role="status"></p><section id="result" hidden><h2>Navigation fixture completed</h2><p>Verification accepted by the local test server.</p></section></main>
+<script>
+const $=id=>document.getElementById(id);
+let challenge=null;
+async function refresh(){
+  challenge=null; $("result").hidden=true; $("answer").value=""; $("status").textContent="Loading...";
+  try{
+    const r=await fetch("/challenge"); if(!r.ok) throw Error("Fixture unavailable");
+    challenge=await r.json();
+    const c=$("image").getContext("2d"); c.clearRect(0,0,480,140);
+    c.fillStyle="#24364b";c.font="bold 64px monospace";c.textAlign="center";
+    c.fillText(challenge.fixture,240,90);
+    $("status").textContent="Fixture ready";
+  }catch(e){$("status").textContent=e.message;}
+}
+$("refresh").onclick=refresh;
+$("form").onsubmit=async e=>{
+  e.preventDefault();if(!challenge)return;
+  const id=challenge.id;challenge=null;
+  try{
+    const r=await fetch("/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,answer:$("answer").value.trim().toUpperCase()})});
+    if(!r.ok)throw Error("Verification request failed");
+    const data=await r.json();$("result").hidden=!data.verified;
+    $("status").textContent=data.verified?"Verified":"Rejected; request a new fixture";
+  }catch(e){$("status").textContent=e.message;}
+};
+refresh();
+</script></html>
