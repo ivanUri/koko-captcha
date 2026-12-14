@@ -10,7 +10,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from inference import ModelError, ModelRunner, default_model_path
+from inference import ModelError, ModelRunner, ModelSuite, default_model_path
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -24,6 +24,8 @@ LOCK = threading.Lock()
 CHALLENGES = {}
 MODEL = None
 MODEL_ERROR = None
+SUITE = None
+SUITE_ERROR = None
 TTL = 120
 LIMIT = 256
 
@@ -37,6 +39,17 @@ def model():
     except ModelError as exc:
         MODEL_ERROR = str(exc)
     return MODEL
+
+
+def suite():
+    global SUITE, SUITE_ERROR
+    if SUITE is not None or SUITE_ERROR is not None:
+        return SUITE
+    try:
+        SUITE = ModelSuite(Path(__file__).resolve().parents[1] / "models")
+    except ModelError as exc:
+        SUITE_ERROR = str(exc)
+    return SUITE
 
 
 def render(answer):
@@ -93,6 +106,19 @@ def prediction(key):
         raise ValueError("challenge expired")
     return runner.predict(entry[2])
 
+
+def predictions(key):
+    if not isinstance(key, str):
+        raise ValueError("invalid challenge id")
+    runner = suite()
+    if runner is None:
+        raise ModelError(SUITE_ERROR or "model suite unavailable")
+    with LOCK:
+        entry = CHALLENGES.get(key)
+    if not entry or entry[1] <= time.monotonic():
+        raise ValueError("challenge expired")
+    return runner.predict_all(entry[2])
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, body, kind="application/json"):
         if isinstance(body, dict):
@@ -114,15 +140,29 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/predict?id="):
             key = self.path.split("=", 1)[1]
             try:
-                self.send(200, prediction(key))
+                result = prediction(key)
+                try:
+                    result["all_models"] = predictions(key)
+                except (ModelError, ValueError) as exc:
+                    result["all_models_error"] = str(exc)
+                self.send(200, result)
             except (ModelError, ValueError) as exc:
                 self.send(503 if isinstance(exc, ModelError) else 404, {"error": str(exc)})
         elif self.path == "/health":
             runner = model()
+            all_models = suite()
             self.send(200, {
                 "ok": runner is not None,
                 "model": str(MODEL_PATH),
                 "error": MODEL_ERROR,
+                "loaded_models": len(all_models.sessions) if all_models else 0,
+                "model_errors": all_models.errors if all_models else {"suite": SUITE_ERROR},
+            })
+        elif self.path == "/models":
+            all_models = suite()
+            self.send(200, {
+                "models": all_models.inventory() if all_models else [],
+                "error": SUITE_ERROR,
             })
         else:
             self.send(404, {"error": "not found"})
@@ -145,6 +185,10 @@ class Handler(BaseHTTPRequestHandler):
             result["inference"] = prediction(data.get("id"))
         except (ModelError, ValueError) as exc:
             result["inference_error"] = str(exc)
+        try:
+            result["all_models"] = predictions(data.get("id"))
+        except (ModelError, ValueError) as exc:
+            result["all_models_error"] = str(exc)
         result["verified"] = verify(data.get("id"), data.get("answer"))
         self.send(200, result)
 

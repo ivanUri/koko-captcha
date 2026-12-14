@@ -7,7 +7,7 @@ body{font:16px system-ui;background:#eef2f6;color:#172033;margin:0}main{max-widt
 <main><h1>Koko challenge lab</h1><p>Local synthetic fixture. Not a production security control.</p>
 <img id="image" width="192" height="64" alt="Synthetic model challenge">
 <form id="form"><label for="answer">Your answer</label><input id="answer" required maxlength="5" autocomplete="off"><button>Verify</button> <button type="button" id="refresh">New challenge</button></form>
-<p id="model" aria-live="polite"></p>
+<p id="model" aria-live="polite"></p><details><summary>All loaded models</summary><pre id="models"></pre></details>
 <p id="status" role="status"></p><section id="result" hidden><h2>Navigation fixture completed</h2><p>Verification accepted by the local test server.</p></section></main>
 <script>
 const $=id=>document.getElementById(id);
@@ -21,7 +21,10 @@ async function refresh(){
     $("status").textContent="Challenge ready";
     const prediction=await fetch(`/predict?id=${encodeURIComponent(challenge.id)}`);
     const data=await prediction.json();
-    $("model").textContent=data.prediction===undefined?`Model unavailable: ${data.error}`:`Model prediction: ${data.prediction||"(blank)"} (confidence ${data.confidence})`;
+    $("model").textContent=data.prediction===undefined?`Model unavailable: ${data.error}`:`Primary model prediction: ${data.prediction||"(blank)"} (confidence ${data.confidence})`;
+    const all=await fetch("/models"); const inventory=await all.json();
+    const runs=Object.fromEntries(Object.entries(data.all_models||{}).map(([name,value])=>[name,{status:value.status,kind:value.kind,prediction:value.prediction,class:value.class,confidence:value.confidence,inference:value.inference}]));
+    $("models").textContent=JSON.stringify({inventory:inventory.models,runs},null,2);
   }catch(e){$("status").textContent=e.message;}
 }
 $("refresh").onclick=refresh;
@@ -33,7 +36,7 @@ $("form").onsubmit=async e=>{
     if(!r.ok)throw Error("Verification request failed");
     const data=await r.json();$("result").hidden=!data.verified;
     $("status").textContent=data.verified?"Verified":"Rejected; request a new challenge";
-    if(data.inference) $("model").textContent=`Model prediction: ${data.inference.prediction||"(blank)"} (confidence ${data.inference.confidence})`;
+    if(data.inference) $("model").textContent=`Primary model prediction: ${data.inference.prediction||"(blank)"} (confidence ${data.inference.confidence})`;
   }catch(e){$("status").textContent=e.message;}
 };
 refresh();

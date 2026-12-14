@@ -15,11 +15,15 @@ python lab/server.py
 Open http://127.0.0.1:8080 in a browser. Run unit tests with
 `python -m unittest discover -s lab`.
 
-This development-only fixture uses a local ONNX Runtime CPU session and the
-bundled `models/text_model2.onnx` CTC OCR model. `/challenge` returns a rendered
-PNG without exposing the answer, `/predict` runs the model against the stored
-image, and `/verify` keeps the hidden fixture answer as a deterministic oracle
-for measuring model predictions. The alphabet and model path are configurable:
+This development-only fixture uses a local ONNX Runtime CPU session and loads
+every model under `models/`, including the ONNX OCR models and the ORT-format
+detector/classifier models under `decrypted_models/`. `/models` reports every
+loaded model and its tensor signature, `/challenge` returns a rendered PNG
+without exposing the answer, `/predict` runs the primary OCR model, and
+`/verify` also runs every direct image model while keeping the hidden fixture
+answer as a deterministic oracle for measuring predictions. Post-processing
+graphs that require upstream detection tensors are loaded and reported as
+pipeline inputs rather than being called with invalid fake tensors.
 
 ```powershell
 $env:KOKO_MODEL_PATH = "$PWD/models/text_model2.onnx"
