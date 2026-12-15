@@ -35,3 +35,14 @@ py lab/server.py
 
 The lab is not a production CAPTCHA, does not contact external challenge
 providers, and binds only to loopback. Challenge IDs expire and are single-use.
+
+To benchmark the local OCR model against the configured static Text CAPTCHA
+demo, run:
+
+```powershell
+py lab/benchmark_textcaptcha.py
+```
+
+The URL is the only setting in `lab/benchmark_config.json`. The benchmark
+downloads the page's static image list, runs inference locally, and never
+submits answers to the remote site.
