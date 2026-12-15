@@ -52,3 +52,8 @@ Run the local decrypted-model smoke tests with:
 ```powershell
 py -m unittest lab/test_decrypted_models.py -v
 ```
+
+`lab/photo-demo.html` can upload local PNG/JPEG/WebP/GIF files to the
+loopback-only `/analyze` endpoint. The endpoint runs the complete model suite,
+including the decrypted YOLO detector, NMS and mask pipeline, and returns
+JSON summaries without exposing raw tensors.

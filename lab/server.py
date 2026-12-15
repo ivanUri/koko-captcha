@@ -119,6 +119,15 @@ def predictions(key):
         raise ValueError("challenge expired")
     return runner.predict_all(entry[2])
 
+
+def analyze_image(image):
+    runner = suite()
+    if runner is None:
+        raise ModelError(SUITE_ERROR or "model suite unavailable")
+    if not image:
+        raise ValueError("empty image")
+    return runner.predict_all(image)
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, body, kind="application/json"):
         if isinstance(body, dict):
@@ -128,8 +137,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
         self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send(204, b"")
 
     def do_GET(self):
         if self.path == "/":
@@ -168,6 +183,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path == "/analyze":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                content_type = self.headers.get("Content-Type", "").split(";", 1)[0].lower()
+                if not 0 < length <= 8 * 1024 * 1024:
+                    raise ValueError("image size must be between 1 byte and 8 MiB")
+                if content_type not in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
+                    raise ValueError("unsupported image type")
+                result = analyze_image(self.rfile.read(length))
+                return self.send(200, {"models": result})
+            except (ModelError, ValueError) as exc:
+                status = 503 if isinstance(exc, ModelError) else 400
+                return self.send(status, {"error": str(exc)})
+
         if self.path != "/verify":
             return self.send(404, {"error": "not found"})
         try:
