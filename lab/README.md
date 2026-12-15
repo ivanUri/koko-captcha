@@ -46,3 +46,9 @@ py lab/benchmark_textcaptcha.py
 The URL is the only setting in `lab/benchmark_config.json`. The benchmark
 downloads the page's static image list, runs inference locally, and never
 submits answers to the remote site.
+
+Run the local decrypted-model smoke tests with:
+
+```powershell
+py -m unittest lab/test_decrypted_models.py -v
+```
